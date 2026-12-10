@@ -1,0 +1,9 @@
+
+Temporary Document Deletion Test
+
+This document is created only to test document
+deletion functionality in the Enterprise Agentic RAG application.
+
+The temporary project access code is TEST-DELETE-2026.
+
+This document should be removed after testing.

@@ -1,0 +1,24 @@
+
+[
+  {
+    "id": "EVAL_001",
+    "question": "What is the yearly learning allowance for employees?",
+    "expected_answer": "INR 15,000",
+    "expected_source": "employee_benefits.txt",
+    "should_fallback": false
+  },
+  {
+    "id": "EVAL_002",
+    "question": "How do employees request annual leave?",
+    "expected_answer": "Through the HR portal",
+    "expected_source": "sample.txt",
+    "should_fallback": false
+  },
+  {
+    "id": "EVAL_003",
+    "question": "What is the company's policy for maintaining underwater research submarines?",
+    "expected_answer": "",
+    "expected_source": "",
+    "should_fallback": true
+  }
+]
