@@ -138,7 +138,7 @@ git clone https://github.com/madhu-p-shivanna/enterprise-agentic-rag.git
 cd enterprise-agentic-rag
 ```
 
-Replace `YOUR_USERNAME` with your GitHub username.
+
 
 ### 2. Create a Virtual Environment
 
