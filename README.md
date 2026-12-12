@@ -159,9 +159,13 @@ The first run may require additional time to download the Sentence Transformers 
 
 ### 4. Configure Environment Variables
 
-Create a `.env` file in the project root.
+Copy the example environment configuration file:
 
-Add your Groq API key:
+```powershell
+Copy-Item .env.example .env
+```
+
+Open the `.env` file and replace `your_groq_api_key_here` with your own Groq API key.
 
 ```dotenv
 GROQ_API_KEY=your_groq_api_key_here
