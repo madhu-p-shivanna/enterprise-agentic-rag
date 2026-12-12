@@ -134,7 +134,7 @@ Before running the application, ensure you have:
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/enterprise-agentic-rag.git
+git clone https://github.com/madhu-p-shivanna/enterprise-agentic-rag.git
 cd enterprise-agentic-rag
 ```
 
