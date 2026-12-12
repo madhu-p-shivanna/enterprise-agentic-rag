@@ -6,16 +6,45 @@ from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 
 from app.config import GROQ_API_KEY, GROQ_MODEL, CHROMA_DB_DIR
+from agents.intent_router import classify_intent
 from retrieval.vector_store import create_vector_store, search_documents
 
 
 class RAGState(TypedDict):
     question: str
+    intent: str
     documents: list[Document]
     answer: str
     sources: list[str]
     validation_status: str
 
+
+def classify_question(state: RAGState) -> dict:
+    """Classify the question before selecting a workflow."""
+
+    question = state["question"]
+
+    intent = classify_intent(question)
+
+    print(f"Detected question intent: {intent}")
+
+    return {"intent": intent}
+
+
+def route_after_classification(
+    state: RAGState,
+) -> Literal["retrieve", "fallback"]:
+    """Choose the workflow based on classified intent."""
+
+    intent = state.get("intent", "")
+
+    if intent == "document_search":
+        return "retrieve"
+
+    if intent == "general_question":
+        return "fallback"
+
+    raise ValueError(f"Unsupported intent: {intent}")
 
 
 def retrieve_documents(state: RAGState) -> dict:
@@ -117,8 +146,21 @@ ANSWER:
     }
 
 
+
 def fallback_answer(state: RAGState) -> dict:
-    """Respond without calling Groq when retrieval returns no documents."""
+    """Return an appropriate fallback based on question intent."""
+
+    intent = state.get("intent", "document_search")
+
+    if intent == "general_question":
+        return {
+            "answer": (
+                "This question does not require company documents. "
+                "General knowledge answering is not enabled yet. "
+                "Please ask a question about your uploaded documents."
+            ),
+            "sources": [],
+        }
 
     return {
         "answer": (
@@ -127,6 +169,7 @@ def fallback_answer(state: RAGState) -> dict:
         ),
         "sources": [],
     }
+
 
 
 def validate_response(state: RAGState) -> dict:
@@ -151,13 +194,25 @@ def build_rag_graph():
     """Build the conditional LangGraph workflow."""
 
     workflow = StateGraph(RAGState)
+    workflow.add_node("classify", classify_question)
 
     workflow.add_node("retrieve", retrieve_documents)
     workflow.add_node("generate", generate_answer)
     workflow.add_node("fallback", fallback_answer)
     workflow.add_node("validate", validate_response)
 
-    workflow.add_edge(START, "retrieve")
+   
+    workflow.add_edge(START, "classify")
+
+    workflow.add_conditional_edges(
+        "classify",
+        route_after_classification,
+        {
+            "retrieve": "retrieve",
+            "fallback": "fallback",
+        },
+    )
+
 
     workflow.add_conditional_edges(
         "retrieve",
