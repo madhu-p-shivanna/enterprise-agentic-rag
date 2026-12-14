@@ -8,7 +8,7 @@ from langgraph.graph import END, START, StateGraph
 from app.config import GROQ_API_KEY, GROQ_MODEL, CHROMA_DB_DIR
 from agents.intent_router import classify_intent
 from retrieval.vector_store import create_vector_store, search_documents
-
+from agents.general_knowledge import answer_general_question
 
 class RAGState(TypedDict):
     question: str
@@ -33,7 +33,7 @@ def classify_question(state: RAGState) -> dict:
 
 def route_after_classification(
     state: RAGState,
-) -> Literal["retrieve", "fallback"]:
+) -> Literal["retrieve", "general_knowledge"]:
     """Choose the workflow based on classified intent."""
 
     intent = state.get("intent", "")
@@ -42,10 +42,21 @@ def route_after_classification(
         return "retrieve"
 
     if intent == "general_question":
-        return "fallback"
+        return "general_knowledge"
 
     raise ValueError(f"Unsupported intent: {intent}")
 
+def generate_general_answer(state: RAGState) -> dict:
+    """Generate a general knowledge answer without document retrieval."""
+
+    question = state["question"]
+
+    answer = answer_general_question(question)
+
+    return {
+        "answer": answer,
+        "sources": [],
+    }
 
 def retrieve_documents(state: RAGState) -> dict:
     """Retrieve documents and reject weak semantic matches."""
@@ -173,10 +184,11 @@ def fallback_answer(state: RAGState) -> dict:
 
 
 def validate_response(state: RAGState) -> dict:
-    """Perform basic completeness checks on the response."""
+    """Validate responses according to the question intent."""
 
     answer = state.get("answer", "").strip()
     sources = state.get("sources", [])
+    intent = state.get("intent", "")
 
     if not answer:
         return {
@@ -184,17 +196,26 @@ def validate_response(state: RAGState) -> dict:
             "validation_status": "failed_empty_answer",
         }
 
-    if not sources:
-        return {"validation_status": "warning_no_sources"}
+    if intent == "general_question":
+        return {
+            "validation_status": "passed_general_knowledge"
+        }
 
-    return {"validation_status": "passed_basic_checks"}
+    if intent == "document_search" and not sources:
+        return {
+            "validation_status": "warning_no_sources"
+        }
 
+    return {
+        "validation_status": "passed_basic_checks"
+    }
 
 def build_rag_graph():
     """Build the conditional LangGraph workflow."""
 
     workflow = StateGraph(RAGState)
     workflow.add_node("classify", classify_question)
+    workflow.add_node("general_knowledge", generate_general_answer)
 
     workflow.add_node("retrieve", retrieve_documents)
     workflow.add_node("generate", generate_answer)
@@ -209,7 +230,7 @@ def build_rag_graph():
         route_after_classification,
         {
             "retrieve": "retrieve",
-            "fallback": "fallback",
+            "general_knowledge": "general_knowledge",
         },
     )
 
@@ -224,6 +245,7 @@ def build_rag_graph():
     )
 
     workflow.add_edge("generate", "validate")
+    workflow.add_edge("general_knowledge", "validate")
     workflow.add_edge("fallback", "validate")
     workflow.add_edge("validate", END)
 
