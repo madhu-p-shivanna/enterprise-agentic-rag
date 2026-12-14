@@ -9,6 +9,7 @@ from app.config import GROQ_API_KEY, GROQ_MODEL, CHROMA_DB_DIR
 from agents.intent_router import classify_intent
 from retrieval.vector_store import create_vector_store, search_documents
 from agents.general_knowledge import answer_general_question
+from tools.calculator_tool import calculator_tool
 
 class RAGState(TypedDict):
     question: str
@@ -33,7 +34,7 @@ def classify_question(state: RAGState) -> dict:
 
 def route_after_classification(
     state: RAGState,
-) -> Literal["retrieve", "general_knowledge"]:
+) -> Literal["retrieve", "general_knowledge", "calculator"]:
     """Choose the workflow based on classified intent."""
 
     intent = state.get("intent", "")
@@ -43,6 +44,9 @@ def route_after_classification(
 
     if intent == "general_question":
         return "general_knowledge"
+
+    if intent == "calculator":
+        return "calculator"
 
     raise ValueError(f"Unsupported intent: {intent}")
 
@@ -57,6 +61,27 @@ def generate_general_answer(state: RAGState) -> dict:
         "answer": answer,
         "sources": [],
     }
+
+def execute_calculator(state: RAGState) -> dict:
+    """Execute the safe calculator through its LangChain tool."""
+
+    expression = state["question"]
+
+    try:
+        result = calculator_tool.invoke(
+            {"expression": expression}
+        )
+
+        return {
+            "answer": str(result),
+            "sources": [],
+        }
+
+    except ValueError as error:
+        return {
+            "answer": f"Calculator error: {error}",
+            "sources": [],
+        }
 
 def retrieve_documents(state: RAGState) -> dict:
     """Retrieve documents and reject weak semantic matches."""
@@ -196,6 +221,15 @@ def validate_response(state: RAGState) -> dict:
             "validation_status": "failed_empty_answer",
         }
 
+    if intent == "calculator":
+        return {
+            "validation_status": (
+                "calculator_error"
+                if answer.startswith("Calculator error:")
+                else "passed_calculator"
+            )
+        }
+    
     if intent == "general_question":
         return {
             "validation_status": "passed_general_knowledge"
@@ -216,6 +250,7 @@ def build_rag_graph():
     workflow = StateGraph(RAGState)
     workflow.add_node("classify", classify_question)
     workflow.add_node("general_knowledge", generate_general_answer)
+    workflow.add_node("calculator", execute_calculator)
 
     workflow.add_node("retrieve", retrieve_documents)
     workflow.add_node("generate", generate_answer)
@@ -231,6 +266,7 @@ def build_rag_graph():
         {
             "retrieve": "retrieve",
             "general_knowledge": "general_knowledge",
+            "calculator": "calculator",
         },
     )
 
@@ -246,6 +282,7 @@ def build_rag_graph():
 
     workflow.add_edge("generate", "validate")
     workflow.add_edge("general_knowledge", "validate")
+    workflow.add_edge("calculator", "validate")
     workflow.add_edge("fallback", "validate")
     workflow.add_edge("validate", END)
 
