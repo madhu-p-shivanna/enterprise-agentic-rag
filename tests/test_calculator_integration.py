@@ -74,11 +74,44 @@ def test_calculator_error_validation():
 
     print("PASS: Calculator error validation")
 
+
+def test_natural_language_calculation():
+    """Verify natural-language arithmetic is evaluated correctly."""
+
+    state = {"question": "What is 25 + 15?"}
+
+    result = execute_calculator(state)
+
+    assert result["answer"] == "40.0"
+    assert result["sources"] == []
+
+    print("PASS: Natural-language calculator execution")
+
+
+def test_expression_extraction_error():
+    """Verify invalid natural-language input is handled safely."""
+
+    state = {"question": "Calculate 25 + abc"}
+
+    result = execute_calculator(state)
+
+    assert result["answer"] == (
+        "Calculator error: Could not extract a valid arithmetic expression."
+    )
+    assert result["sources"] == []
+
+    print("PASS: Expression extraction error handling")
+
+
+
+
 if __name__ == "__main__":
     test_calculator_routing()
     test_calculator_execution()
     test_calculator_error_handling()
     test_calculator_validation()
     test_calculator_error_validation()
+    test_natural_language_calculation()
+    test_expression_extraction_error()
 
     print("\nAll calculator integration tests passed!")

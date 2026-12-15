@@ -10,6 +10,7 @@ from agents.intent_router import classify_intent
 from retrieval.vector_store import create_vector_store, search_documents
 from agents.general_knowledge import answer_general_question
 from tools.calculator_tool import calculator_tool
+from tools.expression_extractor import extract_expression
 
 class RAGState(TypedDict):
     question: str
@@ -65,9 +66,9 @@ def generate_general_answer(state: RAGState) -> dict:
 def execute_calculator(state: RAGState) -> dict:
     """Execute the safe calculator through its LangChain tool."""
 
-    expression = state["question"]
-
     try:
+        expression = extract_expression(state["question"])
+
         result = calculator_tool.invoke(
             {"expression": expression}
         )
