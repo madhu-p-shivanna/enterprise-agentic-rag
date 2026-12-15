@@ -2,15 +2,26 @@
 from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
-from app.llm_factory import get_groq_llm
+from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
+from app.llm_factory import get_groq_llm
 from app.config import CHROMA_DB_DIR
-from agents.intent_router import classify_intent
+
+from agents.intent_router import (
+    classify_intent,
+    classify_intent_async,
+)
+
+from agents.general_knowledge import (
+    answer_general_question,
+    answer_general_question_async,
+)
+
 from retrieval.vector_store import create_vector_store, search_documents
-from agents.general_knowledge import answer_general_question
 from tools.calculator_tool import calculator_tool
 from tools.expression_extractor import extract_expression
+
 
 class RAGState(TypedDict):
     question: str
@@ -22,11 +33,23 @@ class RAGState(TypedDict):
 
 
 def classify_question(state: RAGState) -> dict:
-    """Classify the question before selecting a workflow."""
+    """Classify the question synchronously."""
 
     question = state["question"]
 
     intent = classify_intent(question)
+
+    print(f"Detected question intent: {intent}")
+
+    return {"intent": intent}
+
+
+async def classify_question_async(state: RAGState) -> dict:
+    """Classify the question asynchronously."""
+
+    question = state["question"]
+
+    intent = await classify_intent_async(question)
 
     print(f"Detected question intent: {intent}")
 
@@ -51,8 +74,9 @@ def route_after_classification(
 
     raise ValueError(f"Unsupported intent: {intent}")
 
+
 def generate_general_answer(state: RAGState) -> dict:
-    """Generate a general knowledge answer without document retrieval."""
+    """Generate a general knowledge answer synchronously."""
 
     question = state["question"]
 
@@ -62,6 +86,22 @@ def generate_general_answer(state: RAGState) -> dict:
         "answer": answer,
         "sources": [],
     }
+
+
+async def generate_general_answer_async(
+    state: RAGState,
+) -> dict:
+    """Generate a general knowledge answer asynchronously."""
+
+    question = state["question"]
+
+    answer = await answer_general_question_async(question)
+
+    return {
+        "answer": answer,
+        "sources": [],
+    }
+
 
 def execute_calculator(state: RAGState) -> dict:
     """Execute the safe calculator through its LangChain tool."""
@@ -83,6 +123,7 @@ def execute_calculator(state: RAGState) -> dict:
             "answer": f"Calculator error: {error}",
             "sources": [],
         }
+
 
 def retrieve_documents(state: RAGState) -> dict:
     """Retrieve documents and reject weak semantic matches."""
@@ -122,8 +163,10 @@ def route_after_retrieval(
     return "fallback"
 
 
-def generate_answer(state: RAGState) -> dict:
-    """Generate an answer using Groq and retrieved context."""
+def build_rag_prompt(
+    state: RAGState,
+) -> tuple[str, list[str]]:
+    """Build the shared RAG prompt and source references."""
 
     documents = state["documents"]
 
@@ -135,6 +178,7 @@ def generate_answer(state: RAGState) -> dict:
         page = document.metadata.get("page")
 
         source = file_name
+
         if page is not None:
             source += f", page {page}"
 
@@ -146,8 +190,6 @@ def generate_answer(state: RAGState) -> dict:
             sources.append(source)
 
     context = "\n\n".join(context_parts)
-
-    llm = get_groq_llm()
 
     prompt = f"""
 You are an enterprise knowledge assistant.
@@ -167,6 +209,16 @@ QUESTION:
 ANSWER:
 """
 
+    return prompt, sources
+
+
+def generate_answer(state: RAGState) -> dict:
+    """Generate a RAG answer synchronously."""
+
+    prompt, sources = build_rag_prompt(state)
+
+    llm = get_groq_llm()
+
     response = llm.invoke(prompt)
 
     return {
@@ -174,6 +226,20 @@ ANSWER:
         "sources": sources,
     }
 
+
+async def generate_answer_async(state: RAGState) -> dict:
+    """Generate a RAG answer asynchronously."""
+
+    prompt, sources = build_rag_prompt(state)
+
+    llm = get_groq_llm()
+
+    response = await llm.ainvoke(prompt)
+
+    return {
+        "answer": str(response.content),
+        "sources": sources,
+    }
 
 
 def fallback_answer(state: RAGState) -> dict:
@@ -200,7 +266,6 @@ def fallback_answer(state: RAGState) -> dict:
     }
 
 
-
 def validate_response(state: RAGState) -> dict:
     """Validate responses according to the question intent."""
 
@@ -222,7 +287,7 @@ def validate_response(state: RAGState) -> dict:
                 else "passed_calculator"
             )
         }
-    
+
     if intent == "general_question":
         return {
             "validation_status": "passed_general_knowledge"
@@ -237,20 +302,41 @@ def validate_response(state: RAGState) -> dict:
         "validation_status": "passed_basic_checks"
     }
 
+
 def build_rag_graph():
-    """Build the conditional LangGraph workflow."""
+    """Build a synchronous and asynchronous LangGraph workflow."""
 
     workflow = StateGraph(RAGState)
-    workflow.add_node("classify", classify_question)
-    workflow.add_node("general_knowledge", generate_general_answer)
-    workflow.add_node("calculator", execute_calculator)
 
+    workflow.add_node(
+        "classify",
+        RunnableLambda(
+            func=classify_question,
+            afunc=classify_question_async,
+        ),
+    )
+
+    workflow.add_node(
+        "general_knowledge",
+        RunnableLambda(
+            func=generate_general_answer,
+            afunc=generate_general_answer_async,
+        ),
+    )
+
+    workflow.add_node(
+        "generate",
+        RunnableLambda(
+            func=generate_answer,
+            afunc=generate_answer_async,
+        ),
+    )
+
+    workflow.add_node("calculator", execute_calculator)
     workflow.add_node("retrieve", retrieve_documents)
-    workflow.add_node("generate", generate_answer)
     workflow.add_node("fallback", fallback_answer)
     workflow.add_node("validate", validate_response)
 
-   
     workflow.add_edge(START, "classify")
 
     workflow.add_conditional_edges(
@@ -262,7 +348,6 @@ def build_rag_graph():
             "calculator": "calculator",
         },
     )
-
 
     workflow.add_conditional_edges(
         "retrieve",

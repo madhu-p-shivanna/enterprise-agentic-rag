@@ -1,3 +1,4 @@
+"""Synchronous and asynchronous intent classification."""
 
 from typing import Literal
 
@@ -7,15 +8,13 @@ from app.llm_factory import get_groq_llm
 IntentType = Literal["document_search", "general_question", "calculator"]
 
 
-def classify_intent(question: str) -> IntentType:
-    """Use an LLM to classify the user's question."""
+def build_intent_prompt(question: str) -> str:
+    """Validate the question and build the shared classification prompt."""
 
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    llm = get_groq_llm()
-
-    prompt = f"""
+    return f"""
 You are an intent classifier for an enterprise AI assistant.
 
 Classify the user's question into exactly one category:
@@ -48,9 +47,11 @@ USER QUESTION:
 CATEGORY:
 """
 
-    response = llm.invoke(prompt)
 
-    intent = str(response.content).strip().lower()
+def validate_intent(content: str) -> IntentType:
+    """Validate and normalize the LLM classification response."""
+
+    intent = content.strip().lower()
 
     if intent not in ("document_search", "general_question", "calculator"):
         raise ValueError(
@@ -58,3 +59,27 @@ CATEGORY:
         )
 
     return intent
+
+
+def classify_intent(question: str) -> IntentType:
+    """Classify the user's question synchronously."""
+
+    prompt = build_intent_prompt(question)
+
+    llm = get_groq_llm()
+
+    response = llm.invoke(prompt)
+
+    return validate_intent(str(response.content))
+
+
+async def classify_intent_async(question: str) -> IntentType:
+    """Classify the user's question asynchronously."""
+
+    prompt = build_intent_prompt(question)
+
+    llm = get_groq_llm()
+
+    response = await llm.ainvoke(prompt)
+
+    return validate_intent(str(response.content))
