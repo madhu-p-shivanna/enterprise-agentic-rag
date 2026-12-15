@@ -3,9 +3,7 @@ import json
 import re
 
 from langchain_core.documents import Document
-from langchain_groq import ChatGroq
-
-from app.config import GROQ_API_KEY, GROQ_MODEL
+from app.llm_factory import get_groq_llm
 
 
 def evaluate_groundedness(
@@ -30,11 +28,7 @@ def evaluate_groundedness(
         document.page_content for document in documents
     )
 
-    llm = ChatGroq(
-        model=GROQ_MODEL,
-        api_key=GROQ_API_KEY,
-        temperature=0,
-    )
+    llm = get_groq_llm()
 
     prompt = f"""
 You are evaluating an enterprise RAG system.

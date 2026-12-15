@@ -74,6 +74,13 @@ GROQ_MODEL = os.getenv(
     "llama-3.3-70b-versatile",
 )
 
+GROQ_TIMEOUT = float(
+    os.getenv("GROQ_TIMEOUT", "30")
+)
+
+GROQ_MAX_RETRIES = int(
+    os.getenv("GROQ_MAX_RETRIES", "2")
+)
 
 # ==========================================
 # 7. Configuration validation

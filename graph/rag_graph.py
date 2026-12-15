@@ -2,10 +2,10 @@
 from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
-from langchain_groq import ChatGroq
+from app.llm_factory import get_groq_llm
 from langgraph.graph import END, START, StateGraph
 
-from app.config import GROQ_API_KEY, GROQ_MODEL, CHROMA_DB_DIR
+from app.config import CHROMA_DB_DIR
 from agents.intent_router import classify_intent
 from retrieval.vector_store import create_vector_store, search_documents
 from agents.general_knowledge import answer_general_question
@@ -125,9 +125,6 @@ def route_after_retrieval(
 def generate_answer(state: RAGState) -> dict:
     """Generate an answer using Groq and retrieved context."""
 
-    if not GROQ_API_KEY:
-        raise ValueError("GROQ_API_KEY is missing from .env")
-
     documents = state["documents"]
 
     context_parts = []
@@ -150,12 +147,7 @@ def generate_answer(state: RAGState) -> dict:
 
     context = "\n\n".join(context_parts)
 
-    llm = ChatGroq(
-        model=GROQ_MODEL,
-        api_key=GROQ_API_KEY,
-        temperature=0,
-        max_retries=2,
-    )
+    llm = get_groq_llm()
 
     prompt = f"""
 You are an enterprise knowledge assistant.

@@ -1,8 +1,6 @@
 """General knowledge answering using Groq."""
 
-from langchain_groq import ChatGroq
-
-from app.config import GROQ_API_KEY, GROQ_MODEL
+from app.llm_factory import get_groq_llm
 
 
 def answer_general_question(question: str) -> str:
@@ -11,15 +9,7 @@ def answer_general_question(question: str) -> str:
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    if not GROQ_API_KEY:
-        raise ValueError("GROQ_API_KEY is missing from .env")
-
-    llm = ChatGroq(
-        model=GROQ_MODEL,
-        api_key=GROQ_API_KEY,
-        temperature=0,
-        max_retries=2,
-    )
+    llm = get_groq_llm()
 
     system_message = (
         "You are a helpful enterprise AI assistant. "

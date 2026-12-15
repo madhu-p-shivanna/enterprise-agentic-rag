@@ -1,9 +1,7 @@
 
 from typing import Literal
 
-from langchain_groq import ChatGroq
-
-from app.config import GROQ_API_KEY, GROQ_MODEL
+from app.llm_factory import get_groq_llm
 
 
 IntentType = Literal["document_search", "general_question", "calculator"]
@@ -15,15 +13,7 @@ def classify_intent(question: str) -> IntentType:
     if not question.strip():
         raise ValueError("Question cannot be empty.")
 
-    if not GROQ_API_KEY:
-        raise ValueError("GROQ_API_KEY is missing from .env")
-
-    llm = ChatGroq(
-        model=GROQ_MODEL,
-        api_key=GROQ_API_KEY,
-        temperature=0,
-        max_retries=2,
-    )
+    llm = get_groq_llm()
 
     prompt = f"""
 You are an intent classifier for an enterprise AI assistant.
