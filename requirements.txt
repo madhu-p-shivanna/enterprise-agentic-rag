@@ -152,3 +152,4 @@ meteorjson==3.13.0
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
 pycparser==3.12
+fastapi==0.168.1
