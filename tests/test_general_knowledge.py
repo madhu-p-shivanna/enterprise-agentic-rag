@@ -8,7 +8,7 @@ from agents.general_knowledge import answer_general_question
 def test_valid_question():
     """Verify that the agent returns an LLM-generated answer."""
 
-    with patch("agents.general_knowledge.ChatGroq") as mock_groq:
+    with patch("agents.general_knowledge.get_groq_llm") as mock_groq:
         mock_llm = MagicMock()
         mock_llm.invoke.return_value.content = (
             "RAG combines retrieval with language generation."
@@ -40,7 +40,7 @@ def test_empty_question():
 def test_empty_llm_response():
     """Verify that empty model responses are rejected."""
 
-    with patch("agents.general_knowledge.ChatGroq") as mock_groq:
+    with patch("agents.general_knowledge.get_groq_llm") as mock_groq:
         mock_llm = MagicMock()
         mock_llm.invoke.return_value.content = ""
         mock_groq.return_value = mock_llm
