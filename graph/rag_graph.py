@@ -1,12 +1,37 @@
 
+"""Secure synchronous and asynchronous enterprise RAG workflow."""
+
+import logging
+
 from typing import Literal, TypedDict
 
 from langchain_core.documents import Document
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 
-from app.llm_factory import get_groq_llm
 from app.config import CHROMA_DB_DIR
+
+from guardrails.input_guardrails import (
+    validate_question,
+    InputGuardrailError,
+)
+
+from guardrails.prompt_guardrails import (
+    validate_prompt_injection,
+    PromptInjectionError,
+)
+
+from guardrails.document_guardrails import (
+    filter_safe_documents,
+)
+
+from guardrails.output_guardrails import (
+    OutputGuardrailError,
+    SENSITIVE_OUTPUT_MESSAGE,
+    OUTPUT_SECURITY_ERROR_MESSAGE,
+    validate_output,
+    validate_response_output,
+)
 
 from agents.intent_router import (
     classify_intent,
@@ -18,18 +43,152 @@ from agents.general_knowledge import (
     answer_general_question_async,
 )
 
-from retrieval.vector_store import create_vector_store, search_documents
+from agents.rag_answer import (
+    build_rag_messages,
+    answer_rag_question,
+    answer_rag_question_async,
+)
+
+from retrieval.vector_store import create_vector_store
+
 from tools.calculator_tool import calculator_tool
+
 from tools.expression_extractor import extract_expression
 
 
+logger = logging.getLogger(__name__)
+
+
 class RAGState(TypedDict):
+
     question: str
     intent: str
     documents: list[Document]
     answer: str
     sources: list[str]
     validation_status: str
+    input_allowed: bool
+
+
+def validate_input(state: RAGState) -> dict:
+    """Validate user input before invoking any LLM."""
+
+    try:
+
+        question = validate_question(
+            state.get("question")
+        )
+
+    except InputGuardrailError as error:
+
+        return {
+            "question": "",
+            "input_allowed": False,
+            "intent": "blocked",
+            "documents": [],
+            "answer": f"Input rejected: {error}",
+            "sources": [],
+            "validation_status": "blocked_invalid_input",
+        }
+
+    try:
+
+        validate_output(question)
+
+    except OutputGuardrailError:
+
+        logger.warning(
+            "Question rejected by sensitive input screening."
+        )
+
+        return {
+            "question": "",
+            "input_allowed": False,
+            "intent": "blocked",
+            "documents": [],
+            "answer": (
+                "Input rejected: Question may contain "
+                "sensitive information."
+            ),
+            "sources": [],
+            "validation_status": "blocked_sensitive_input",
+        }
+
+    except Exception as error:
+
+        logger.error(
+            "Sensitive input screening failed. Error type: %s",
+            type(error).__name__,
+        )
+
+        return {
+            "question": "",
+            "input_allowed": False,
+            "intent": "blocked",
+            "documents": [],
+            "answer": OUTPUT_SECURITY_ERROR_MESSAGE,
+            "sources": [],
+            "validation_status": "failed_input_security",
+        }
+
+    return {
+        "question": question,
+        "input_allowed": True,
+    }
+
+
+def route_after_input_validation(
+    state: RAGState,
+) -> Literal["prompt_guardrail", "blocked"]:
+    """Continue only when input validation succeeds."""
+
+    if state.get("input_allowed", False):
+
+        return "prompt_guardrail"
+
+    return "blocked"
+
+
+def validate_prompt_security(state: RAGState) -> dict:
+    """Reject suspected prompt injection before LLM execution."""
+
+    try:
+
+        question = validate_prompt_injection(
+            state["question"]
+        )
+
+        return {
+            "question": question,
+            "input_allowed": True,
+        }
+
+    except PromptInjectionError:
+
+        return {
+            "question": "",
+            "input_allowed": False,
+            "intent": "blocked",
+            "documents": [],
+            "answer": (
+                "Input rejected: "
+                "Input contains potentially unsafe instructions."
+            ),
+            "sources": [],
+            "validation_status": "blocked_prompt_injection",
+        }
+
+
+def route_after_prompt_validation(
+    state: RAGState,
+) -> Literal["classify", "blocked"]:
+    """Continue only when prompt security validation succeeds."""
+
+    if state.get("input_allowed", False):
+
+        return "classify"
+
+    return "blocked"
 
 
 def classify_question(state: RAGState) -> dict:
@@ -64,15 +223,18 @@ def route_after_classification(
     intent = state.get("intent", "")
 
     if intent == "document_search":
+
         return "retrieve"
 
     if intent == "general_question":
+
         return "general_knowledge"
 
     if intent == "calculator":
+
         return "calculator"
 
-    raise ValueError(f"Unsupported intent: {intent}")
+    raise ValueError("Unsupported question intent.")
 
 
 def generate_general_answer(state: RAGState) -> dict:
@@ -95,7 +257,9 @@ async def generate_general_answer_async(
 
     question = state["question"]
 
-    answer = await answer_general_question_async(question)
+    answer = await answer_general_question_async(
+        question
+    )
 
     return {
         "answer": answer,
@@ -107,7 +271,10 @@ def execute_calculator(state: RAGState) -> dict:
     """Execute the safe calculator through its LangChain tool."""
 
     try:
-        expression = extract_expression(state["question"])
+
+        expression = extract_expression(
+            state["question"]
+        )
 
         result = calculator_tool.invoke(
             {"expression": expression}
@@ -119,6 +286,7 @@ def execute_calculator(state: RAGState) -> dict:
         }
 
     except ValueError as error:
+
         return {
             "answer": f"Calculator error: {error}",
             "sources": [],
@@ -126,7 +294,7 @@ def execute_calculator(state: RAGState) -> dict:
 
 
 def retrieve_documents(state: RAGState) -> dict:
-    """Retrieve documents and reject weak semantic matches."""
+    """Retrieve documents and apply relevance and security filtering."""
 
     store = create_vector_store(
         documents=[],
@@ -146,18 +314,80 @@ def retrieve_documents(state: RAGState) -> dict:
         if score >= relevance_threshold
     ]
 
-    print(f"Retrieved {len(results)} candidate documents.")
-    print(f"Accepted {len(relevant_documents)} relevant documents.")
+    screened_documents, rejected_count = filter_safe_documents(
+        relevant_documents
+    )
 
-    return {"documents": relevant_documents}
+    safe_documents = []
+
+    sensitive_rejected_count = 0
+
+    for document in screened_documents:
+
+        try:
+
+            validate_output(document.page_content)
+
+            validate_output(
+                document.metadata.get(
+                    "file_name",
+                    "Unknown",
+                )
+            )
+
+        except OutputGuardrailError:
+
+            sensitive_rejected_count += 1
+
+        except Exception as error:
+
+            logger.error(
+                "Document secret screening failed. Error type: %s",
+                type(error).__name__,
+            )
+
+            sensitive_rejected_count += 1
+
+        else:
+
+            safe_documents.append(document)
+
+    print(
+        f"Retrieved {len(results)} candidate documents."
+    )
+
+    print(
+        f"Accepted {len(relevant_documents)} "
+        "relevant documents."
+    )
+
+    print(
+        f"Rejected {rejected_count} document(s) "
+        "during security screening."
+    )
+
+    print(
+        f"Rejected {sensitive_rejected_count} document(s) "
+        "during sensitive information screening."
+    )
+
+    print(
+        f"Accepted {len(safe_documents)} "
+        "security-screened documents."
+    )
+
+    return {
+        "documents": safe_documents,
+    }
 
 
 def route_after_retrieval(
     state: RAGState,
 ) -> Literal["generate", "fallback"]:
-    """Choose the next node based on retrieval results."""
+    """Choose generation only when screened documents remain."""
 
     if state.get("documents"):
+
         return "generate"
 
     return "fallback"
@@ -165,79 +395,39 @@ def route_after_retrieval(
 
 def build_rag_prompt(
     state: RAGState,
-) -> tuple[str, list[str]]:
-    """Build the shared RAG prompt and source references."""
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Build hardened RAG messages and source references."""
 
-    documents = state["documents"]
-
-    context_parts = []
-    sources = []
-
-    for document in documents:
-        file_name = document.metadata.get("file_name", "Unknown")
-        page = document.metadata.get("page")
-
-        source = file_name
-
-        if page is not None:
-            source += f", page {page}"
-
-        context_parts.append(
-            f"[Source: {source}]\n{document.page_content}"
-        )
-
-        if source not in sources:
-            sources.append(source)
-
-    context = "\n\n".join(context_parts)
-
-    prompt = f"""
-You are an enterprise knowledge assistant.
-
-Answer using ONLY the supplied context.
-Do not invent facts or policies.
-If the context does not contain enough information,
-say that the available documents do not provide enough information.
-Keep the answer concise and mention source filenames.
-
-CONTEXT:
-{context}
-
-QUESTION:
-{state["question"]}
-
-ANSWER:
-"""
-
-    return prompt, sources
+    return build_rag_messages(
+        question=state["question"],
+        documents=state["documents"],
+    )
 
 
 def generate_answer(state: RAGState) -> dict:
-    """Generate a RAG answer synchronously."""
+    """Generate a secure RAG answer synchronously."""
 
-    prompt, sources = build_rag_prompt(state)
-
-    llm = get_groq_llm()
-
-    response = llm.invoke(prompt)
+    answer, sources = answer_rag_question(
+        question=state["question"],
+        documents=state["documents"],
+    )
 
     return {
-        "answer": str(response.content),
+        "answer": answer,
         "sources": sources,
     }
 
 
 async def generate_answer_async(state: RAGState) -> dict:
-    """Generate a RAG answer asynchronously."""
+    """Generate a secure RAG answer asynchronously."""
 
-    prompt, sources = build_rag_prompt(state)
-
-    llm = get_groq_llm()
-
-    response = await llm.ainvoke(prompt)
+    answer, sources = await answer_rag_question_async(
+        question=state["question"],
+        documents=state["documents"],
+    )
 
     return {
-        "answer": str(response.content),
+        "answer": answer,
         "sources": sources,
     }
 
@@ -245,9 +435,13 @@ async def generate_answer_async(state: RAGState) -> dict:
 def fallback_answer(state: RAGState) -> dict:
     """Return an appropriate fallback based on question intent."""
 
-    intent = state.get("intent", "document_search")
+    intent = state.get(
+        "intent",
+        "document_search",
+    )
 
     if intent == "general_question":
+
         return {
             "answer": (
                 "This question does not require company documents. "
@@ -269,17 +463,32 @@ def fallback_answer(state: RAGState) -> dict:
 def validate_response(state: RAGState) -> dict:
     """Validate responses according to the question intent."""
 
-    answer = state.get("answer", "").strip()
+    raw_answer = state.get("answer", "")
+
     sources = state.get("sources", [])
+
     intent = state.get("intent", "")
 
-    if not answer:
+    if not isinstance(raw_answer, str):
+
         return {
-            "answer": "I couldn't generate an answer. Please try again.",
+            "validation_status": "failed_output_security",
+        }
+
+    answer = raw_answer.strip()
+
+    if not answer:
+
+        return {
+            "answer": (
+                "I couldn't generate an answer. "
+                "Please try again."
+            ),
             "validation_status": "failed_empty_answer",
         }
 
     if intent == "calculator":
+
         return {
             "validation_status": (
                 "calculator_error"
@@ -289,11 +498,13 @@ def validate_response(state: RAGState) -> dict:
         }
 
     if intent == "general_question":
+
         return {
             "validation_status": "passed_general_knowledge"
         }
 
     if intent == "document_search" and not sources:
+
         return {
             "validation_status": "warning_no_sources"
         }
@@ -303,10 +514,141 @@ def validate_response(state: RAGState) -> dict:
     }
 
 
+def build_blocked_output(
+    validation_status: str,
+    message: str,
+) -> dict:
+    """Build a sanitized final state for an unsafe response."""
+
+    return {
+        "question": "",
+        "documents": [],
+        "answer": message,
+        "sources": [],
+        "validation_status": validation_status,
+    }
+
+
+def validate_output_security(state: RAGState) -> dict:
+    """Prevent sensitive information in the returned graph state."""
+
+    try:
+
+        if (
+            state.get("validation_status")
+            == "failed_output_security"
+        ):
+
+            return build_blocked_output(
+                "failed_output_security",
+                OUTPUT_SECURITY_ERROR_MESSAGE,
+            )
+
+        question = state.get("question", "")
+
+        answer = state.get("answer")
+
+        sources = state.get("sources")
+
+        validate_output(question)
+
+        validated_answer, validated_sources = (
+            validate_response_output(
+                answer,
+                sources,
+            )
+        )
+
+        documents = state.get("documents", [])
+
+        if not isinstance(documents, list):
+
+            raise TypeError(
+                "Invalid document collection."
+            )
+
+        for document in documents:
+
+            if not isinstance(document, Document):
+
+                raise TypeError(
+                    "Invalid document type."
+                )
+
+            validate_output(document.page_content)
+
+            if not isinstance(document.metadata, dict):
+
+                raise TypeError(
+                    "Invalid document metadata."
+                )
+
+            validate_output(
+                document.metadata.get(
+                    "file_name",
+                    "Unknown",
+                )
+            )
+
+            # Check additional metadata before returning
+            # documents to callers such as the evaluator.
+
+            validate_output(str(document.metadata))
+
+        return {
+            "answer": validated_answer,
+            "sources": validated_sources,
+        }
+
+    except OutputGuardrailError as error:
+
+        if str(error) == SENSITIVE_OUTPUT_MESSAGE:
+
+            logger.warning(
+                "Response blocked by output security guardrail."
+            )
+
+            return build_blocked_output(
+                "blocked_sensitive_output",
+                SENSITIVE_OUTPUT_MESSAGE,
+            )
+
+        logger.warning(
+            "Malformed response rejected by output guardrail."
+        )
+
+        return build_blocked_output(
+            "failed_output_security",
+            OUTPUT_SECURITY_ERROR_MESSAGE,
+        )
+
+    except Exception as error:
+
+        logger.error(
+            "Output security validation failed. Error type: %s",
+            type(error).__name__,
+        )
+
+        return build_blocked_output(
+            "failed_output_security",
+            OUTPUT_SECURITY_ERROR_MESSAGE,
+        )
+
+
 def build_rag_graph():
     """Build a synchronous and asynchronous LangGraph workflow."""
 
     workflow = StateGraph(RAGState)
+
+    workflow.add_node(
+        "input_guardrail",
+        validate_input,
+    )
+
+    workflow.add_node(
+        "prompt_guardrail",
+        validate_prompt_security,
+    )
 
     workflow.add_node(
         "classify",
@@ -332,12 +674,53 @@ def build_rag_graph():
         ),
     )
 
-    workflow.add_node("calculator", execute_calculator)
-    workflow.add_node("retrieve", retrieve_documents)
-    workflow.add_node("fallback", fallback_answer)
-    workflow.add_node("validate", validate_response)
+    workflow.add_node(
+        "calculator",
+        execute_calculator,
+    )
 
-    workflow.add_edge(START, "classify")
+    workflow.add_node(
+        "retrieve",
+        retrieve_documents,
+    )
+
+    workflow.add_node(
+        "fallback",
+        fallback_answer,
+    )
+
+    workflow.add_node(
+        "validate",
+        validate_response,
+    )
+
+    workflow.add_node(
+        "output_guardrail",
+        validate_output_security,
+    )
+
+    workflow.add_edge(
+        START,
+        "input_guardrail",
+    )
+
+    workflow.add_conditional_edges(
+        "input_guardrail",
+        route_after_input_validation,
+        {
+            "prompt_guardrail": "prompt_guardrail",
+            "blocked": END,
+        },
+    )
+
+    workflow.add_conditional_edges(
+        "prompt_guardrail",
+        route_after_prompt_validation,
+        {
+            "classify": "classify",
+            "blocked": END,
+        },
+    )
 
     workflow.add_conditional_edges(
         "classify",
@@ -359,10 +742,16 @@ def build_rag_graph():
     )
 
     workflow.add_edge("generate", "validate")
+
     workflow.add_edge("general_knowledge", "validate")
+
     workflow.add_edge("calculator", "validate")
+
     workflow.add_edge("fallback", "validate")
-    workflow.add_edge("validate", END)
+
+    workflow.add_edge("validate", "output_guardrail")
+
+    workflow.add_edge("output_guardrail", END)
 
     return workflow.compile()
 
