@@ -33,3 +33,9 @@ Thumbs.db
 
 # Local development backups
 *_backup.txt
+# Generated test coverage reports
+.coverage
+.coverage.*
+coverage.json
+coverage.xml
+htmlcov/

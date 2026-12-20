@@ -1,0 +1,75 @@
+name: Enterprise Agentic RAG CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/agentic-rag
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  automated-testing:
+    name: Automated Testing and Coverage
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 30
+
+    env:
+      PYTHONUNBUFFERED: "1"
+      LANGSMITH_TRACING: "false"
+      LANGCHAIN_TRACING_V2: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+
+      - name: Install project dependencies
+        run: |
+          python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
+          python -m pip check
+
+      - name: Run automated tests and coverage
+        run: |
+          python -m pytest tests/automated -q \
+            --cov=app \
+            --cov=agents \
+            --cov=graph \
+            --cov=guardrails \
+            --cov=ingestion \
+            --cov=retrieval \
+            --cov=evaluation \
+            --cov=tools \
+            --cov-branch \
+            --cov-report=term-missing \
+            --cov-report=json:coverage.json \
+            --cov-report=html:htmlcov \
+            --junitxml=pytest-results.xml
+
+      - name: Upload testing and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: automated-testing-reports
+          path: |
+            coverage.json
+            htmlcov/
+            pytest-results.xml
+          retention-days: 7
+          if-no-files-found: warn

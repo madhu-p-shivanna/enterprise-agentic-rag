@@ -1,0 +1,20 @@
+# Enterprise Agentic RAG
+# Development and automated testing dependencies
+#
+# Install production dependencies first:
+# python -m pip install -r requirements.txt
+#
+# Install development dependencies:
+# python -m pip install -r requirements-dev.txt
+
+# Automated testing framework
+pytest==9.2.0
+
+# Code coverage reporting
+pytest-cov==7.1.0
+
+# Asynchronous testing support
+pytest-asyncio==1.5.0
+
+# HTTP client for FastAPI integration testing
+httpx==0.28.1

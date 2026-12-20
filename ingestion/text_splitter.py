@@ -1,12 +1,11 @@
-
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
 def split_documents(
     documents: list[Document],
-    chunk_size: int = 500,
-    chunk_overlap: int = 100,
+    chunk_size: int = 150,
+    chunk_overlap: int = 30,
 ) -> list[Document]:
     """Split documents into overlapping chunks while preserving metadata."""
 

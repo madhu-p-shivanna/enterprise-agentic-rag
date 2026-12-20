@@ -335,11 +335,146 @@ The evaluation script produces results and saves timestamped JSON reports under 
 
 Generated reports are excluded from Git version control.
 
-### Additional Automated Tests
+### Automated Testing Framework
 
-The repository also includes tests for document ingestion, duplicate detection, document deletion, embedding behavior, retrieval relevance, LangGraph routing, and groundedness evaluation.
+The project includes a persistent pytest-based automated testing
+framework covering production components, application integration,
+and security regression scenarios.
 
-These tests help validate individual components and application workflows.
+The default test suite is located under `tests/automated/`.
+Live-marked tests are excluded from default execution through
+the project's pytest configuration.
+
+#### Verified Automated Testing Results
+
+| Testing Category | Passed Tests |
+|---|---:|
+| Framework Smoke Tests | 10 |
+| Production Unit Tests | 597 |
+| LangGraph Integration Tests | 40 |
+| FastAPI Integration Tests | 76 |
+| Streamlit Integration Tests | 49 |
+| LangGraph Security Regression Tests | 12 |
+| FastAPI Security Regression Tests | 6 |
+| Streamlit Security Regression Tests | 6 |
+| **Total Passed** | **796** |
+
+The final verified local execution completed with 796 passing
+tests, zero failures, and one intentionally deselected live-marker
+example.
+
+Execution time with coverage instrumentation: 69.13 seconds.
+
+#### Production Code Coverage
+
+Coverage was measured across eight production Python packages:
+`app`, `agents`, `graph`, `guardrails`, `ingestion`, `retrieval`,
+`evaluation`, and `tools`.
+
+| Coverage Metric | Verified Result |
+|---|---:|
+| Total Executable Statements | 1,300 |
+| Covered Statements | 1,012 |
+| Uncovered Statements | 288 |
+| Statement Coverage | 77.85% |
+| Total Branch Destinations | 388 |
+| Covered Branch Destinations | 273 |
+| Uncovered Branch Destinations | 115 |
+| Branch Coverage | 70.36% |
+| **Combined Coverage** | **76.13%** |
+
+#### Key Component Coverage
+
+| Production Component | Combined Coverage |
+|---|---:|
+| Multi-LLM Factory | 100% |
+| Intent Router | 100% |
+| General Knowledge Agent | 100% |
+| RAG Answer Agent | 90% |
+| FastAPI | 100% |
+| Authentication | 100% |
+| Rate Limiting | 100% |
+| Security Guardrail Modules | 100% |
+| LangGraph Orchestration | 99% |
+| Streamlit Application | 87% |
+
+Component-level percentages are rounded as reported by coverage.py.
+
+#### Security Regression Testing
+
+The automated framework includes 24 dedicated security regression
+tests across LangGraph, FastAPI, and Streamlit.
+
+The tested scenarios include:
+
+- Fail-closed security behavior.
+- Input and output screening failures.
+- Sensitive information and error sanitization.
+- Unsafe document exclusion.
+- Malformed response handling.
+- Conversation history preservation.
+- Security component failure and recovery.
+
+#### Run the Automated Test Suite
+
+From the project root, with the virtual environment activated:
+
+```powershell
+python -m pytest tests/automated -q
+```
+
+Run the dedicated security regression suite:
+
+```powershell
+python -m pytest tests/automated/regression -v
+```
+
+#### Generate Production Coverage Reports
+
+Execute the complete automated suite with statement and branch
+coverage enabled:
+
+```powershell
+python -m pytest tests/automated -q --cov=app --cov=agents --cov=graph --cov=guardrails --cov=ingestion --cov=retrieval --cov=evaluation --cov=tools --cov-branch --cov-report=term-missing
+```
+
+Generate a machine-readable JSON coverage report:
+
+```powershell
+python -m coverage json -o coverage.json
+```
+
+Generate an interactive HTML coverage report:
+
+```powershell
+python -m coverage html -d htmlcov
+```
+
+Open the HTML report on Windows:
+
+```powershell
+Start-Process "htmlcov/index.html"
+```
+
+#### Testing Strategy and Limitations
+
+The permanent automated testing framework uses mocked dependencies
+to validate application behavior while minimizing reliance on live
+LLM services.
+
+Earlier development tests separately verified document ingestion,
+duplicate detection, document deletion, embedding caching,
+retrieval relevance, and RAG evaluation.
+
+These historical tests are not all included in the default permanent
+automated testing suite.
+
+Additional automated coverage for ingestion, retrieval, evaluation,
+legacy components, and remaining browser-level workflows is deferred
+to future enhancements.
+
+Code coverage measures execution of production code and does not
+guarantee factual accuracy, complete security, or the absence of defects.
 
 ## Future Improvements
 
