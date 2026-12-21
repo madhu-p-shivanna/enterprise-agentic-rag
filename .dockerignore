@@ -34,3 +34,10 @@ Thumbs.db
 
 # Local development files
 .vscode/
+
+# Generated automated testing and coverage reports
+.coverage
+.coverage.*
+coverage.json
+coverage.xml
+htmlcov/
