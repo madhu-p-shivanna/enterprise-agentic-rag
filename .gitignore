@@ -39,3 +39,6 @@ Thumbs.db
 coverage.json
 coverage.xml
 htmlcov/
+
+# Generated automated test reports
+pytest-results.xml

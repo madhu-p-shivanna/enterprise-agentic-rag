@@ -2,7 +2,9 @@
 
 An enterprise-focused Retrieval-Augmented Generation (RAG) application that enables users to upload internal knowledge documents and ask natural-language questions, with answers generated from retrieved document context.
 
-The platform combines document ingestion, semantic search, LangGraph-based workflow orchestration, LLM-powered answer generation, and automated evaluation.
+The platform combines document ingestion, semantic search, LangGraph-based workflow orchestration, LLM-powered answer generation, and automated evaluation. It includes a Streamlit interface, a protected FastAPI service, automated CI testing, and a private AWS Lightsail deployment.
+
+**Verified milestones:** 796 automated tests passed, 76.13% combined code coverage, and a 70.2% reduction in Docker image disk usage. Cloud smoke tests verified the core application workflows.
 
 ## Project Overview
 
@@ -29,20 +31,51 @@ This project demonstrates an AI-powered knowledge assistant designed to:
 | User Interface | Streamlit |
 | Workflow Orchestration | LangGraph |
 | LLM Integration | LangChain and Groq |
+| Default LLM | OpenAI GPT-OSS 120B via Groq |
 | Vector Database | ChromaDB |
 | Embedding Model | Sentence Transformers (all-MiniLM-L6-v2) |
+| Deep Learning Framework | CPU-only PyTorch in deployment image |
 | Document Processing | PyPDF, python-docx, LangChain Text Splitters |
-| Evaluation | Automated test cases and LLM-as-Judge |
+| REST API | FastAPI and Uvicorn |
+| API Security | API key authentication, rate limiting, concurrency controls |
+| AI Guardrails | Input, document, prompt, and output validation |
+| Evaluation | Automated test cases and LLM-as-judge |
+| Automated Testing | pytest and pytest-cov |
+| Continuous Integration | GitHub Actions |
 | Containerization | Docker |
+| Cloud Infrastructure | AWS Lightsail (Ubuntu 24.04 LTS) |
+| Secure Remote Access | SSH local port forwarding |
 | Version Control | Git and GitHub |
 
 ## Current Implementation Status
 
-The application has been tested locally using Streamlit and Docker.
+The Stage 1 implementation has been developed, tested locally, containerized
+using Docker, and deployed on AWS Lightsail.
 
-Implemented capabilities include document upload, indexing, retrieval, question answering, duplicate detection, document deletion, persistent vector storage, and automated RAG evaluation.
+Implemented capabilities include:
 
-The evaluation pipeline currently uses a small set of three test cases. Broader evaluation, security hardening, and cloud deployment remain future improvements.
+- Document ingestion for PDF, DOCX, and TXT files
+- Semantic retrieval using Sentence Transformers and ChromaDB
+- LangGraph-based agentic question routing and execution
+- Document-grounded question answering with source attribution
+- Calculator tool integration and general knowledge answering
+- Duplicate document detection and document deletion
+- Persistent vector storage and embedding model caching
+- Input, document, prompt, and output guardrails
+- FastAPI REST API with API key authentication
+- API rate limiting and concurrency controls
+- Automated RAG evaluation with groundedness assessment
+- Automated regression testing and branch coverage reporting
+- GitHub Actions continuous integration
+- Optimized Docker deployment using CPU-only PyTorch
+- AWS Lightsail deployment with restricted SSH access
+
+The latest local automated test execution completed with 796 passing tests,
+one deselected test, and 76.13% combined statement and branch coverage.
+
+Core application workflows have also been verified on AWS Lightsail through
+a private SSH tunnel. Production-scale performance, multi-user isolation,
+and comprehensive security validation remain future improvements.
 
 ## System Architecture
 
@@ -50,41 +83,40 @@ The application follows a Retrieval-Augmented Generation (RAG) architecture, sep
 
 ### High-Level Architecture
 
-```text
-                 USER
-                   |
-                   v
-            Streamlit Interface
-                   |
-          +--------+--------+
-          |                 |
-          v                 v
-    Document Upload     User Question
-          |                 |
-          v                 v
-    Document Loader     LangGraph Workflow
-    (PDF/DOCX/TXT)           |
-          |                 v
-          v           Semantic Retrieval
-    Text Chunking            |
-          |                 v
-          v           Relevance Filtering
-    Local Embeddings          |
-          |           +------+------+
-          v           |             |
-    ChromaDB Store    Relevant    No Relevant
-          |           Context       Context
-          |             |             |
-          +------------>|             v
-                        v        Fallback Answer
-                   Groq LLM
-                        |
-                        v
-                  Generated Answer
-                        |
-                        v
-               Streamlit Interface
+The following diagram is a conceptual view of the workflow. It shows the
+three question-routing paths rather than every internal LangGraph node.
+
+```mermaid
+flowchart TD
+    UI[Streamlit UI] --> UP[Document upload]
+    UP --> LOAD[Load and validate documents]
+    LOAD --> CHUNK[Split into chunks]
+    CHUNK --> EMB[Local embeddings]
+    EMB --> DB[(ChromaDB)]
+
+    UI --> Q[Question]
+    API[FastAPI REST API] --> AUTH[API key and resource controls]
+    AUTH --> Q
+    Q --> ROUTE[LangGraph intent routing]
+    ROUTE --> RET[Semantic retrieval]
+    DB --> RET
+    RET --> REL{Relevant context?}
+    REL -->|Yes| RAG[Document-grounded answer]
+    REL -->|No| FALL[Insufficient-information response]
+    ROUTE --> CALC[Calculator workflow]
+    ROUTE --> GEN[General knowledge agent]
+    RAG --> LLM[Groq-hosted LLM]
+    GEN --> LLM
+    LLM --> OUT[Answer and validation]
+    CALC --> OUT
+    FALL --> OUT
 ```
+
+Input, document, prompt, and output safeguards are applied at the
+appropriate stages. Streamlit and FastAPI invoke the application
+workflow independently; Streamlit is not a client of the REST API.
+The AWS containers have separate ChromaDB volumes, as shown in the
+cloud deployment section.
 
 ### Document Ingestion Pipeline
 
@@ -97,13 +129,21 @@ The application follows a Retrieval-Augmented Generation (RAG) architecture, sep
 
 ### Question-Answering Pipeline
 
-1. A user submits a natural-language question.
-2. The LangGraph workflow coordinates retrieval and answer generation.
-3. ChromaDB retrieves semantically similar document chunks.
+1. The user submits a question through Streamlit or the authenticated REST API.
+2. The LangGraph workflow routes the question to the document retrieval,
+   calculator, or general knowledge path.
+3. For document questions, ChromaDB retrieves semantically similar chunks.
 4. Retrieved results are filtered using a relevance threshold.
-5. Relevant document context is provided to the Groq-hosted LLM.
-6. The application returns a generated answer with source information.
-7. If no sufficiently relevant context is available, the workflow returns a fallback response.
+5. Relevant context is provided to the Groq-hosted LLM to generate a
+   document-grounded answer with source information.
+6. If sufficient context is unavailable, the document workflow returns
+   an insufficient-information response.
+7. Calculation and general knowledge questions use their respective
+   workflow paths instead of requiring a retrieved document.
+8. Guardrails and validation checks help constrain unsafe inputs and outputs.
+
+The REST API also enforces application API key authentication and
+process-local resource limits.
 
 ### Evaluation Pipeline
 
@@ -138,8 +178,6 @@ git clone https://github.com/madhu-p-shivanna/enterprise-agentic-rag.git
 cd enterprise-agentic-rag
 ```
 
-
-
 ### 2. Create a Virtual Environment
 
 On Windows PowerShell:
@@ -159,19 +197,46 @@ The first run may require additional time to download the Sentence Transformers 
 
 ### 4. Configure Environment Variables
 
-Copy the example environment configuration file:
+Create the environment configuration file if one does not already exist:
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
 ```
 
-Open the `.env` file and replace `your_groq_api_key_here` with your own Groq API key.
+Open the `.env` file and configure your Groq API key.
 
 ```dotenv
 GROQ_API_KEY=your_groq_api_key_here
+GROQ_MODEL=openai/gpt-oss-120b
+GROQ_TIMEOUT=30
+GROQ_MAX_RETRIES=2
 ```
 
-Never commit actual API keys or the `.env` file to GitHub.
+The default model is accessed through Groq and does not require an
+OpenAI API key. Optional provider settings are documented in
+`.env.example`.
+
+For REST API authentication, generate a separate application API key.
+Run this command only for a new configuration or when intentionally
+rotating an existing application key:
+
+```powershell
+python -c "import secrets; from dotenv import set_key; set_key('.env', 'APP_API_KEY', secrets.token_urlsafe(32), quote_mode='never'); print('Application API key configured successfully.')"
+```
+
+The default API resource protection settings are:
+
+```dotenv
+API_RATE_LIMIT_REQUESTS=10
+API_RATE_LIMIT_WINDOW_SECONDS=60
+API_MAX_CONCURRENT_REQUESTS=3
+```
+
+Keep credentials private. Never commit the `.env` file, actual API keys,
+or private SSH keys to GitHub. Use unquoted environment values when
+passing the file to Docker with `--env-file`.
 
 ### 5. Start the Streamlit Application
 
@@ -194,13 +259,69 @@ http://localhost:8501
 5. Test duplicate upload detection by uploading the same document again.
 6. Test document deletion and confirm that deleted content is no longer retrieved.
 
+### 7. Start the REST API (Optional)
+
+With the virtual environment active and the application API key
+configured, start the API from the project root:
+
+```powershell
+python -m uvicorn app.api:app --host 127.0.0.1 --port 8000
+```
+
+Open http://127.0.0.1:8000/docs for interactive API documentation.
+
+| Method | Endpoint | Authentication |
+|---|---|---|
+| GET | /health | Not required |
+| POST | /ask | Application API key in the `X-API-Key` header |
+
+Example request body for `POST /ask`:
+
+```json
+{
+  "question": "Calculate (25 + 15) * 3"
+}
+```
+
+Example verified response:
+
+```json
+{
+  "question": "Calculate (25 + 15) * 3",
+  "intent": "calculator",
+  "answer": "120.0",
+  "sources": [],
+  "validation_status": "passed_calculator"
+}
+```
+
+Do not publish actual API keys in screenshots, example requests, or
+logs. For simultaneous service deployment, use the separate Docker
+volumes described below rather than assuming a shared embedded database.
+
 ## Configuration Notes
 
-The application uses local Sentence Transformers embeddings and a Groq-hosted LLM.
+The application uses local Sentence Transformers embeddings and a
+Groq-hosted large language model.
 
-The embedding model runs locally after download, while answer generation requires access to the configured Groq service.
+The default LLM is `openai/gpt-oss-120b`, accessed through the Groq API.
+An OpenAI API key is not required when using the default Groq provider.
 
-ChromaDB stores indexed document data locally. The application is currently intended for local demonstration and development rather than unrestricted public deployment.
+The embedding model runs locally after its initial download, while
+LLM-powered processing requires access to the configured provider.
+
+ChromaDB provides persistent vector storage. Docker deployments use named
+volumes to preserve indexed documents across container recreation.
+
+Environment variables and API credentials are managed through a `.env`
+file that is excluded from version control. The `.env.example` file
+provides a configuration template without actual credentials.
+
+The FastAPI service requires a valid application API key for protected
+endpoints and implements request rate limiting and concurrency controls.
+
+The AWS deployment uses private SSH tunneling rather than unrestricted
+public access to the application services.
 
 ## Docker Deployment
 
@@ -229,7 +350,7 @@ Create a `.env` file containing your Groq API key, then run:
 ```powershell
 docker run -d `
   --name enterprise-agentic-rag `
-  -p 8501:8501 `
+  -p 127.0.0.1:8501:8501 `
   --env-file .env `
   -v enterprise-rag-data:/app/storage `
   enterprise-agentic-rag:1.0
@@ -238,7 +359,7 @@ docker run -d `
 This command:
 
 - Starts the application in the background.
-- Exposes Streamlit on port 8501.
+- Publishes Streamlit on local loopback port 8501 for local access.
 - Loads environment variables from the local `.env` file.
 - Mounts a named Docker volume for persistent application storage.
 
@@ -292,7 +413,238 @@ The following Docker behaviors were tested locally:
 - Persistence across container restarts
 - Persistence after container removal and recreation using the same named volume
 
-These tests validate the local Docker workflow. Cloud deployment, multi-user operation, security hardening, and performance under production workloads have not yet been validated.
+These tests validate document lifecycle management and persistent storage
+in the local Docker environment.
+
+The application has subsequently been deployed on AWS Lightsail, where
+core Streamlit and FastAPI workflows have been verified through private
+SSH tunneling. The cloud deployment uses separate named Docker volumes
+for each service; the local persistence tests do not constitute a cloud
+backup or disaster recovery test.
+
+Production-scale workloads, multi-user isolation, comprehensive
+security validation, and disaster recovery remain future improvements.
+
+## AWS Lightsail Cloud Deployment
+
+The Enterprise Agentic RAG platform has been deployed and functionally
+validated on AWS Lightsail using Docker containers and restricted
+SSH-based access.
+
+### Cloud Infrastructure
+
+| Component | Configuration |
+|---|---|
+| Cloud Provider | Amazon Web Services (AWS) |
+| Cloud Service | Amazon Lightsail |
+| Region | Mumbai (ap-south-1) |
+| Operating System | Ubuntu 24.04 LTS |
+| CPU | 2 vCPUs, x86_64 |
+| Memory | 4 GB RAM |
+| Storage | 80 GB SSD |
+| Containerization | Docker |
+| Web UI service | Streamlit |
+| REST API service | FastAPI and Uvicorn |
+| LLM Provider | Groq |
+| LLM Model | openai/gpt-oss-120b |
+| Embeddings | CPU-based Sentence Transformers |
+| Vector Database | ChromaDB |
+| Remote Access | SSH local port forwarding |
+
+### Cloud Deployment Architecture
+
+```mermaid
+flowchart TD
+    U[Local browser or API client] --> T[SSH tunnel - TCP 22]
+    T --> F[AWS Lightsail restricted firewall]
+    F --> SSH[SSH server and local port forwarding]
+    SSH --> S[Streamlit container - host loopback 8501]
+    SSH --> A[FastAPI container - host loopback 8000]
+    S --> G1[LangGraph Workflow]
+    A --> G2[LangGraph Workflow]
+    G1 --> V1[(Streamlit ChromaDB Volume)]
+    G2 --> V2[(API ChromaDB Volume)]
+    G1 --> L[Groq LLM Service]
+    G2 --> L
+```
+
+The application ports are bound to the server's loopback interface
+and are not exposed directly to the public internet.
+
+### Prepare the AWS Instance
+
+Connect to an Ubuntu-based Lightsail instance using SSH.
+
+```bash
+sudo apt update
+sudo apt upgrade -y
+sudo apt install -y docker.io docker-buildx git
+sudo systemctl enable --now docker
+```
+
+Clone the repository and build the Docker image:
+
+```bash
+git clone https://github.com/madhu-p-shivanna/enterprise-agentic-rag.git
+cd enterprise-agentic-rag
+
+sudo docker build -t enterprise-agentic-rag:stage1 .
+```
+
+For a fresh deployment, create a private `.env` file from
+`.env.example`. Configure a valid Groq API key, the application API
+key and the selected model. Use unquoted values for Docker env-file
+compatibility.
+
+Generate the application API key using a cryptographically secure
+URL-safe random token with 32 bytes of randomness. Never commit or
+publicly display actual credentials.
+
+```bash
+chmod 600 .env
+```
+
+### Deploy the Streamlit Container
+
+```bash
+sudo docker run -d \
+  --name enterprise-agentic-rag-ui \
+  --restart unless-stopped \
+  --env-file .env \
+  -p 127.0.0.1:8501:8501 \
+  -v enterprise-rag-ui-storage:/app/storage \
+  enterprise-agentic-rag:stage1
+```
+
+### Deploy the FastAPI Container
+
+```bash
+sudo docker run -d \
+  --name enterprise-agentic-rag-api \
+  --restart unless-stopped \
+  --env-file .env \
+  -p 127.0.0.1:8000:8000 \
+  -v enterprise-rag-api-storage:/app/storage \
+  enterprise-agentic-rag:stage1 \
+  python -m uvicorn app.api:app --host 0.0.0.0 --port 8000
+```
+
+The containers use separate persistent Docker volumes. Documents
+indexed through Streamlit are not automatically shared with the API
+container.
+
+### Verify Container Health
+
+On the server, check that both containers are running:
+
+```bash
+sudo docker ps
+curl -fsS http://127.0.0.1:8501/_stcore/health
+curl -fsS http://127.0.0.1:8000/health
+```
+
+The verified Streamlit response was `ok`; the FastAPI response
+reported a healthy service.
+
+### Secure Remote Access
+
+Configure the Lightsail firewall to allow TCP port 22 only from the
+administrator's current public IP address, together with the Lightsail
+browser SSH recovery option.
+
+Do not expose ports 8000 or 8501 directly to the public internet.
+
+Store the SSH private key securely outside the repository and restrict
+its file permissions. Verify the server host-key fingerprint through
+the trusted Lightsail browser SSH session before accepting the first
+connection.
+
+On the local computer, establish SSH port forwarding:
+
+```bash
+ssh -4 -i PATH_TO_PRIVATE_KEY -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -N -L 127.0.0.1:8503:127.0.0.1:8501 -L 127.0.0.1:8002:127.0.0.1:8000 ubuntu@SERVER_PUBLIC_IP
+```
+
+Replace the placeholders with the actual private-key path and server
+IP address. Keep the SSH tunnel running while accessing the services.
+
+| Service | Local Access URL |
+|---|---|
+| Streamlit UI | http://127.0.0.1:8503 |
+| FastAPI Swagger UI | http://127.0.0.1:8002/docs |
+| FastAPI Health Check | http://127.0.0.1:8002/health |
+
+If the administrator's public IP address changes, update the
+restricted SSH firewall rule.
+
+### Docker Image Optimization
+
+The deployment image uses CPU-only PyTorch, cached dependency
+installation layers and a reduced Docker build context.
+
+| Metric | Original Image | Optimized Image | Reduction |
+|---|---:|---:|---:|
+| Disk Usage | 10.6 GB | 3.16 GB | 70.2% |
+| Content Size | 3.46 GB | 666 MB | 80.8% |
+
+The optimized image was successfully built on Windows and AWS Linux.
+CPU-only PyTorch operation was verified on AWS.
+The smoke-tested AWS image was built from source commit `9009f47`;
+the updated Groq model was configured explicitly in the server's
+environment file. The repository's default model was subsequently
+updated and regression-tested locally.
+
+### Cloud Smoke Test Results
+
+Verified on 22 December 2026.
+
+| Test | Result |
+|---|---|
+| Streamlit and FastAPI health checks | Passed |
+| Secure SSH port forwarding | Passed |
+| Document ingestion and embedding generation | Passed |
+| Document retrieval and source attribution | Passed |
+| Document-based question answering | Passed |
+| Calculator question answering | Passed |
+| General knowledge question answering | Passed |
+| Insufficient information handling | Passed with observation |
+| Swagger UI accessibility | Passed |
+| Unauthorized API request rejection (HTTP 401) | Passed |
+| Authenticated API request execution | Passed |
+
+The unsupported-question test correctly avoided inventing a bonus
+amount. However, its description of the retrieved document was
+overly broad. Improving the precision of fallback responses remains
+a future enhancement.
+
+### Cloud Resource Utilization
+
+The following measurements were collected after the functional
+smoke tests using `docker stats`, `free -h` and `df -h /`.
+
+| Component | Observed Usage |
+|---|---:|
+| Streamlit Container Memory | 543.5 MiB |
+| FastAPI Container Memory | 427.7 MiB |
+| Combined Container Memory | 971.2 MiB |
+| Combined Container CPU | 0.59% |
+| Available Server Memory | 2.3 GiB |
+| Disk Utilization | 11% |
+
+These measurements represent a post-workload snapshot and are not
+peak-load, concurrency or production performance benchmarks.
+
+### Deployment Scope and Limitations
+
+- Private cloud deployment intended for controlled portfolio demonstrations.
+- REST API protected through application API key authentication.
+- API rate limiting and concurrency protection operate within a single process.
+- Streamlit and FastAPI maintain independent document storage.
+- Local Docker volumes are not external backups.
+- Public HTTPS deployment, multi-user authentication, shared document
+  storage and distributed rate limiting remain future improvements.
+- Monitor AWS credits and resource usage. Stopping a Lightsail instance
+  does not eliminate its instance charges.
 
 ## RAG Evaluation and Testing
 
@@ -317,11 +669,21 @@ The current evaluation dataset includes three questions:
 | EVAL_002 | Annual leave request process | HR portal |
 | EVAL_003 | Maternity leave entitlement | 26 weeks |
 
-### Latest Verified Evaluation Result
+### Latest Verified RAG Evaluation Result
 
-**3 out of 3 evaluation test cases passed** during local testing.
+**3 out of 3 evaluation test cases passed** during earlier local testing
+with the previously configured LLM.
 
-This result confirms that the implemented evaluation checks passed for the current small test dataset. It should not be interpreted as a general accuracy guarantee.
+The evaluation checked answer correctness, source matching, groundedness,
+and fallback behavior on the small evaluation dataset.
+
+After migrating to `openai/gpt-oss-120b`, automated regression testing
+and cloud functional smoke tests passed, with the fallback wording
+observation documented in the cloud results above.
+
+The historical three-case live RAG evaluation has not been repeated
+with the newly configured model. These results do not establish a
+general accuracy guarantee.
 
 ### Run the Evaluation
 
@@ -359,11 +721,11 @@ the project's pytest configuration.
 | Streamlit Security Regression Tests | 6 |
 | **Total Passed** | **796** |
 
-The final verified local execution completed with 796 passing
+The latest verified local execution on 22 December 2026 completed with 796 passing
 tests, zero failures, and one intentionally deselected live-marker
 example.
 
-Execution time with coverage instrumentation: 69.13 seconds.
+Execution time with coverage instrumentation: 94.09 seconds.
 
 #### Production Code Coverage
 
@@ -415,11 +777,21 @@ The tested scenarios include:
 - Conversation history preservation.
 - Security component failure and recovery.
 
+#### Continuous Integration
+
+GitHub Actions runs the automated tests using the workflow in
+`.github/workflows/ci.yml`, checks dependency consistency, and generates
+statement and branch coverage reports and JUnit test results. The
+pipeline uploads test and coverage artifacts. Continuous deployment
+to AWS is not configured; the cloud deployment was performed manually.
+
 #### Run the Automated Test Suite
 
-From the project root, with the virtual environment activated:
+From the project root, with the virtual environment activated, install the
+test dependencies and run the automated suite:
 
 ```powershell
+python -m pip install -r requirements-dev.txt
 python -m pytest tests/automated -q
 ```
 
@@ -478,52 +850,100 @@ guarantee factual accuracy, complete security, or the absence of defects.
 
 ## Future Improvements
 
-The following capabilities are planned but are not part of the currently verified implementation:
+The following enhancements are planned for subsequent development stages:
 
-- Input validation and prompt-injection defenses
-- Sensitive-information protection and access controls
-- Authentication and role-based authorization
-- FastAPI endpoints for external application integration
-- Observability, logging, and monitoring
-- CI/CD automation using GitHub Actions
-- Expanded evaluation datasets and regression testing
-- Cloud deployment and production configuration
-- Multi-user support and performance testing
+- Expanded automated test coverage for ingestion, retrieval, and evaluation
+- Larger and more diverse RAG evaluation datasets
+- Advanced retrieval techniques, including hybrid search and reranking
+- More comprehensive prompt-injection and adversarial security testing
+- Multi-user authentication and role-based access control (RBAC)
+- Tenant-level document isolation
+- Centralized logging, monitoring, and application observability
+- Distributed rate limiting and concurrency management
+- Continuous deployment automation
+- HTTPS configuration and secure public deployment
+- Automated backups and disaster recovery
+- Load testing, scalability, and performance benchmarking
 
 ## Project Scope
 
-This project demonstrates an enterprise-oriented RAG workflow, including document management, semantic retrieval, LLM integration, automated evaluation, and Docker containerization.
+This project demonstrates an end-to-end, enterprise-oriented Agentic AI
+and Retrieval-Augmented Generation platform covering:
 
-It is currently a portfolio and local demonstration project, not a production-certified enterprise system.
+- Document ingestion and lifecycle management
+- Semantic search and vector database integration
+- Agentic workflow orchestration using LangGraph
+- LLM integration and tool-based question answering
+- Guardrails and API security controls
+- Automated evaluation and regression testing
+- REST API development
+- Continuous integration using GitHub Actions
+- Docker containerization and AWS cloud deployment
+
+The project demonstrates practical AI engineering, software testing,
+API development, and cloud deployment skills.
+
+It is a cloud-deployed portfolio and demonstration application,
+not a production-certified enterprise system.
 
 ## Project Structure
 
 ```text
 enterprise-agentic-rag/
-├── agents/                  # Reserved for future agent components
-├── app/                     # Streamlit application and configuration
+├── .github/
+│   └── workflows/           # GitHub Actions CI pipeline
+├── agents/                  # Intent routing and answer generation
+├── app/                     # Streamlit, FastAPI, configuration and security
 ├── data/
-│   └── sample_documents/    # Sample documents for testing
+│   └── sample_documents/    # Sample enterprise documents
 ├── evaluation/              # RAG evaluation and groundedness checks
-├── graph/                   # LangGraph RAG workflow
-├── ingestion/               # Document loading, chunking, and uploads
-├── retrieval/               # ChromaDB vector storage and retrieval
+├── graph/                   # LangGraph workflow orchestration
+├── guardrails/              # Input, document, prompt and output safeguards
+├── ingestion/               # Document loading, chunking and processing
+├── retrieval/               # ChromaDB vector storage and semantic retrieval
 ├── storage/                 # Local persistent data (Git-ignored)
-├── tests/                   # Component and workflow tests
+├── tests/
+│   └── automated/           # Automated regression test suite
+├── tools/                   # Calculator and expression extraction
 ├── .dockerignore
-├── .env.example   
+├── .env.example
 ├── .gitignore
 ├── Dockerfile
 ├── requirements-deploy.txt
+├── requirements-dev.txt
 ├── requirements.txt
 └── README.md
 ```
 
+This is a summary of the main implementation components, not an
+exhaustive listing of every file.
+
 ## Development Status
 
-The current version supports local document ingestion, semantic retrieval, LLM-powered question answering, source identification, document management, automated evaluation, and Docker execution.
+### Stage 1 - Core Implementation and Cloud Deployment
 
-The project is under active development. Planned work includes stronger security controls, broader evaluation coverage, API integration, CI/CD, and cloud deployment.
+- [x] Document ingestion and semantic retrieval
+- [x] Persistent ChromaDB vector storage
+- [x] LangGraph agentic workflow orchestration
+- [x] Document-grounded question answering
+- [x] Calculator and general knowledge capabilities
+- [x] Document lifecycle management
+- [x] Automated RAG evaluation
+- [x] Application guardrails
+- [x] FastAPI REST API
+- [x] API key authentication and resource protection
+- [x] Automated testing and coverage reporting
+- [x] GitHub Actions continuous integration
+- [x] Optimized Docker containerization
+- [x] AWS Lightsail cloud deployment
+- [x] Private access through SSH tunneling
+- [x] Cloud functional verification
+
+### Stage 2 - Advanced Enterprise Enhancements
+
+Planned enhancements include broader evaluation coverage, advanced
+retrieval, multi-user security, production observability, continuous
+deployment, and scalability improvements.
 
 ## Disclaimer
 
